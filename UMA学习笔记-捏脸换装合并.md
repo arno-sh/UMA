@@ -102,6 +102,23 @@ isShapeDirty    →  重置骨架 + 应用 DNA       （中，1 次 Animator 刷
 
 ## 3. 捏脸（DNA + BlendShape + 表情）
 
+### 3.0 "DNA" 这个词是什么意思
+
+借的是生物学比喻：**DNA 是角色的"基因表"**，即一小组 `名字 → 0..1 浮点数`，决定这个角色长什么样。
+它**不含网格、不含贴图**，只含参数；网格和贴图是它"表达"出来的结果（所以代码里到处是
+`DNA expression`、`ExpressionPhases` 这类词）。
+
+比喻贴切的三个原因：
+
+| 生物学 | UMA |
+|---|---|
+| 基因信息量极小，却能决定整个身体 | 存档只存 `names[] + values[]`（[AvatarDefinition.cs](UMAProject/Assets/UMA/Core/DynamicCharacterSystem/Scripts/AvatarDefinition.cs#L190)），几 KB 重建整个角色 |
+| 基因可遗传、可混合、可随机 | `DNARangeAsset` 里有 `means / spreads / deviations`，随机角色就是从"基因池"按均值±散布采样（[DNARangeAsset.cs:290](UMAProject/Assets/UMA/Core/StandardAssets/UMA/Scripts/DNARangeAsset.cs#L290)） |
+| 基因型 ≠ 表现型 | 同一套 DNA 换 race / 换衣服依然有效，只是"表达"结果不同 |
+
+⚠️ **DNA ≠ BlendShape**。DNA 是参数（如 `eyeSize = 0.7`），BlendShape 只是它的一种实现方式；
+同一个 DNA 也可以表达成"缩放骨骼""改颜色""改 UV""顶点雕刻"。
+
 ### 3.1 两套 DNA 系统，按种族二选一
 
 | | 新系统（UMA 3） | 旧系统（UMA 2 遗留） |
