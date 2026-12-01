@@ -18,8 +18,13 @@
 | **M1** 全随机 | N=50，**M≈N**（每人不同） | 最坏情况：内存/draw call 线性涨 | FPS、贴图内存、生成总耗时 |
 | **M2** 组合收敛 | N=50，**M=5**（普通 build） | 资源复用是否自动生效 | 同上 + 复用命中 |
 | **M3** NPC 模板 | N=50，M=5，**BuildNPC** | 除首个外几乎零生成成本 | 生成总耗时对比 M2 |
-| **M4** LOD | + 3 级 LOD | 远景蒙皮/draw call 降 | FPS 提升幅度 |
+| **M1.5** 蒙皮档位（免费变量） | `meshDeformation` = CPU / GPU / GPUBatched + `skinWeights` 4→2 | 蒙皮放哪算，值多少 | CPU/GPU 帧时间对比 |
+| **M4** LOD | + 3 级 LOD | 远景顶点数/draw call 降 | FPS 提升幅度 |
 | **M5** 共享图集（可选，改造） | 离线烘图集 + 引用式换装 | 贴图内存趋近于"种族数"而非"人数" | 贴图内存 |
+
+> **M1.5 为什么单独列**：`meshDeformation` 是 Player Settings 里的一个下拉框，改它不需要动代码。
+> 但它决定了蒙皮是 CPU 算、compute 算（每 mesh + 每个激活 BlendShape 一次 dispatch），还是批量 compute 算。
+> **安卓端要按最坏情况（CPU 或顶点着色器 skinning）设计**，所以 M1.5 必须测 CPU 档，而不是只测 GPU 档。
 
 每个里程碑的产出：**一份 CSV + 一个截图 + 一句结论**。
 最后把六个结论拼成一张表，就是你要的"MMO 方案证据链"。
@@ -28,6 +33,12 @@
 - M1 → M2 应该有**数量级**的内存差异，FPS 差异取决于瓶颈
 - M2 → M3 生成总耗时应该降到接近 0（只剩 instantiate）
 - M4 的收益取决于你的瓶颈是 CPU 还是 GPU
+
+**移动端前提（重要）**：
+- 安卓上 compute shader 取决于 GLES 3.1+ / Vulkan，低端机和 GLES 3.0 会 `supportsComputeShaders=false` → 回退。
+- 所以**不要把 `GPUBatched` 当基线**。移动端要按"顶点着色器 skinning 或 CPU"设计。
+- 六项研究里只有"蒙皮在哪算"依赖 compute；组合收敛、共享图集、引用式换装、合并、LOD 全部不依赖。
+- 最终结论以 **Android 真机 Build** 为准，编辑器数据只做相对比较。
 
 ---
 
