@@ -43,12 +43,19 @@ namespace MMODemo
         public int DrawCalls = -1, Batches = -1, SetPassCalls = -1;
         public long Triangles = -1;
 
-        // ---- 单个角色的资源构成（取第 1 个生成的角色） ----
-        public int MaterialCount = -1;   // GeneratedMaterial 数 = 图集套数
+        // ---- 单角色资源构成（所有角色平均） ----
+        public int MaterialCount = -1;   // GeneratedMaterial 数 = 图集套数 = submesh 数
         public int AtlasCount = -1;      // 所有通道的图集贴图总数
         public int RendererCount = -1;
         public int VertexCount = -1;
+        public int VertexCountMax;
         public int BlendShapeCount = -1;
+
+        // ---- 真实共享度（引用去重）----
+        // 统计数字相同 ≠ 共享。只有引用相同才是共享。
+        public int DistinctMeshes = -1;
+        public int DistinctMaterials = -1;
+        public int TotalRenderers = -1;
 
         bool running;
 
@@ -103,7 +110,9 @@ namespace MMODemo
                       $"FPS={AvgFps:F1} P95={P95FrameMs:F2}ms " +
                       $"DrawCalls={(DrawCalls < 0 ? "n/a" : DrawCalls.ToString())} " +
                       $"Tex={TextureMemoryBytes / (1024f * 1024f):F1}MB " +
-                      $"Mat={MaterialCount} Atlas={AtlasCount} Verts={VertexCount}");
+                      $"Mat={MaterialCount} Atlas={AtlasCount} " +
+                      $"Verts={VertexCount}(max {VertexCountMax}) " +
+                      $"共享: mesh {DistinctMeshes}/{TotalRenderers} mat {DistinctMaterials}");
             WriteCsv();
             running = false;
         }
@@ -128,41 +137,91 @@ namespace MMODemo
 #endif
         }
 
-        /// <summary>取第一个生成的角色，统计它的图集/材质/顶点构成——这是判断"每角色成本"的关键数字。</summary>
+        /// <summary>
+        /// 统计所有角色的资源构成，取平均（以及顶点数的最大值）。
+        /// 只取第 1 个角色是错的：不同外观的顶点数、材质数都不同，M0 和 M1 就不可比了。
+        /// </summary>
         void CaptureAvatarStats()
         {
             MaterialCount = AtlasCount = RendererCount = VertexCount = BlendShapeCount = -1;
+            VertexCountMax = 0;
+            DistinctMeshes = DistinctMaterials = TotalRenderers = -1;
             if (spawner == null || spawner.Spawned.Count == 0) return;
 
-            var dca = spawner.Spawned[0] != null ? spawner.Spawned[0].GetComponent<DynamicCharacterAvatar>() : null;
-            if (dca == null || dca.umaData == null) return;
+            int n = 0, sumMat = 0, sumAtlas = 0, sumRend = 0, sumVert = 0, sumShape = 0;
 
-            var mats = dca.umaData.generatedMaterials.materials;
-            if (mats != null)
+            var meshSet = new HashSet<Mesh>(ReferenceComparer<Mesh>.Instance);
+            var matSet = new HashSet<Material>(ReferenceComparer<Material>.Instance);
+            int totalRenderers = 0;
+
+            for (int s = 0; s < spawner.Spawned.Count; s++)
             {
-                MaterialCount = mats.Count;
-                AtlasCount = 0;
+                var go = spawner.Spawned[s];
+                if (go == null) continue;
+                var dca = go.GetComponent<DynamicCharacterAvatar>();
+                if (dca == null || dca.umaData == null) continue;
+
+                var mats = dca.umaData.generatedMaterials.materials;
+                if (mats == null) continue;
+
+                int matCount = mats.Count;
+                int atlasCount = 0;
                 for (int i = 0; i < mats.Count; i++)
                 {
                     var gm = mats[i];
                     if (gm != null && gm.resultingAtlasList != null)
-                        AtlasCount += gm.resultingAtlasList.Length;
+                        atlasCount += gm.resultingAtlasList.Length;
                 }
+
+                var rs = dca.umaData.GetRenderers();
+                int rendCount = rs != null ? rs.Length : 0;
+                int verts = 0, shapes = 0;
+                if (rs != null)
+                {
+                    for (int i = 0; i < rs.Length; i++)
+                    {
+                        if (rs[i] == null) continue;
+                        totalRenderers++;
+                        if (rs[i].sharedMesh != null)
+                        {
+                            verts += rs[i].sharedMesh.vertexCount;
+                            shapes += rs[i].sharedMesh.blendShapeCount;
+                            meshSet.Add(rs[i].sharedMesh);
+                        }
+                        var shared = rs[i].sharedMaterials;
+                        if (shared != null)
+                            for (int m = 0; m < shared.Length; m++)
+                                if (shared[m] != null) matSet.Add(shared[m]);
+                    }
+                }
+
+                n++;
+                sumMat += matCount;
+                sumAtlas += atlasCount;
+                sumRend += rendCount;
+                sumVert += verts;
+                sumShape += shapes;
+                if (verts > VertexCountMax) VertexCountMax = verts;
             }
 
-            var rs = dca.umaData.GetRenderers();
-            if (rs != null)
-            {
-                RendererCount = rs.Length;
-                VertexCount = 0;
-                BlendShapeCount = 0;
-                for (int i = 0; i < rs.Length; i++)
-                {
-                    if (rs[i] == null || rs[i].sharedMesh == null) continue;
-                    VertexCount += rs[i].sharedMesh.vertexCount;
-                    BlendShapeCount += rs[i].sharedMesh.blendShapeCount;
-                }
-            }
+            if (n == 0) return;
+            MaterialCount = sumMat / n;
+            AtlasCount = sumAtlas / n;
+            RendererCount = sumRend / n;
+            VertexCount = sumVert / n;
+            BlendShapeCount = sumShape / n;
+
+            DistinctMeshes = meshSet.Count;
+            DistinctMaterials = matSet.Count;
+            TotalRenderers = totalRenderers;
+        }
+
+        /// <summary>按“引用相等”比较 UnityEngine.Object，避免把两个长得一样但独立的资源当成同一个。</summary>
+        sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class
+        {
+            public static readonly ReferenceComparer<T> Instance = new ReferenceComparer<T>();
+            public bool Equals(T a, T b) => ReferenceEquals(a, b);
+            public int GetHashCode(T obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
         }
 
         void WriteCsv()
@@ -180,7 +239,8 @@ namespace MMODemo
                 sb.AppendLine("label,timestamp,n,m,m_over_n,total_spawn_ms,build_avg_ms,build_p95_ms," +
                               "fps_avg,frame_p95_ms,frame_max_ms,samples," +
                               "draw_calls,batches,set_pass_calls,triangles,texture_mb,alloc_mb," +
-                              "materials,atlases,renderers,vertices,blendshapes," +
+                              "materials,atlases,renderers,vertices,vertices_max,blendshapes," +
+                              "distinct_meshes,distinct_materials,total_renderers," +
                               "gpu,cpu,screen");
             }
 
@@ -204,7 +264,8 @@ namespace MMODemo
                 DrawCalls, Batches, SetPassCalls, Triangles,
                 textureMb.ToString("F1", CultureInfo.InvariantCulture),
                 allocMb.ToString("F1", CultureInfo.InvariantCulture),
-                MaterialCount, AtlasCount, RendererCount, VertexCount, BlendShapeCount,
+                MaterialCount, AtlasCount, RendererCount, VertexCount, VertexCountMax, BlendShapeCount,
+                DistinctMeshes, DistinctMaterials, TotalRenderers,
                 Quote(SystemInfo.graphicsDeviceName),
                 Quote(SystemInfo.processorType),
                 Quote(Screen.width + "x" + Screen.height)));
